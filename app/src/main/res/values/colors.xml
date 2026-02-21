@@ -1,41 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="app_background_color">#F5F5F5</color>
-    <!--    -->
-<color name="white">#FFFFFFFF</color>
-<color name="card_background_color">#FFFFFF</color> <!--I am not sure    -->
-<color name="button_background">#E3F2FD</color>
+    <!-- Premium Palette -->
+    <color name="primary_600">#667eea</color>
+    <color name="primary_700">#764ba2</color>
+    <color name="slate_900">#0f172a</color>
+    <color name="slate_800">#1e293b</color>
+    <color name="slate_700">#334155</color>
+    <color name="glass_white">#A6FFFFFF</color>
+    <color name="glass_border">#66FFFFFF</color>
+    <color name="success_green">#10b981</color>
+    <color name="error_red">#ef4444</color>
+    <color name="accent_amber">#f59e0b</color>
 
-<color name="colorPrimary">#1976D2</color>
+    <!-- Legacy Compatibility / System -->
+    <color name="white">#FFFFFFFF</color>
+    <color name="black">#FF000000</color>
+    <color name="colorPrimary">@color/primary_600</color>
+    <color name="colorPrimaryDark">@color/primary_700</color>
+    <color name="colorAccent">@color/accent_amber</color>
+    
+    <color name="app_background_color">#F8FAFC</color>
+    <color name="app_background_color_dark">@color/slate_900</color>
+    <color name="card_background_color">#FFFFFF</color>
+    <color name="card_background_color_dark">@color/slate_800</color>
+    <color name="divider_color">#E2E8F0</color>
 
-    <!--    for the text inside that gradient-->
-
-
-
-    <!--    end -->
-<color name="black">#FF000000</color>
-
-
-<color name="green">#4CAF50</color>
-<color name="red">#F44336</color>
-
-<color name="file_item_selected_background">#E8EAF6</color>
-<color name="text_color_primary_light">#212121</color>
-<color name="text_color_secondary_light">#757575</color>
-<color name="icon_tint_color_light">#616161</color>
-<color name="toolbar_icon_tint_light">#FFFFFF</color>
-<color name="default_file_item_background">#FFFFFF</color>
-
-<color name="divider_color">#E0E0E0</color>
-
-    <!-- Stub definitions so that values-night entries have matching base entries -->
-<color name="text_color_primary_dark">@color/text_color_primary_light</color>
-<color name="text_color_secondary_dark">@color/text_color_secondary_light</color>
-<color name="icon_tint_color_dark">@color/icon_tint_color_light</color>
-
-
-
-    <color name="button_text">#1976D2</color>
-
-    <!-- Stub definitions so that values-night entries have matching base entries -->
+    <color name="text_color_primary_light">@color/slate_900</color>
+    <color name="text_color_secondary_light">@color/slate_700</color>
+    <color name="text_color_primary_dark">@color/white</color>
+    <color name="text_color_secondary_dark">@color/slate_700</color>
+    <color name="icon_tint_color_light">@color/slate_800</color>
+    <color name="icon_tint_color_dark">@color/white</color>
+    <color name="toolbar_icon_tint_light">@color/white</color>
 </resources>

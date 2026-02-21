@@ -7,6 +7,10 @@
 
     <string name="settings">Settings</string>
     <string name="action_settings">Action Settings</string>
+    <string name="action_trusted_devices">Trusted Devices</string>
+    <string name="trusted_devices">Trusted Devices</string>
+    <string name="no_trusted_devices">No trusted devices found.</string>
+    <string name="revoke_trust">Revoke</string>
 
     <string name="title_activity_settings">Settings</string>
     <string name="ip_copied_to_clipboard">IP Address copied to clipboard</string>
@@ -56,6 +60,10 @@
     <string name="pref_dialog_title_set_password">Set Access Password</string>
     <string name="pref_key_ip_permission_enabled" translatable="false">ip_permission_enabled</string>
     <string name="pref_key_server_password" translatable="false">server_password</string>
+    <string name="pref_title_server_port">Server Port</string>
+    <string name="pref_summary_server_port">Change the port used by the server (default: 8000)</string>
+    <string name="pref_dialog_title_server_port">Set Server Port</string>
+    <string name="pref_key_server_port" translatable="false">server_port</string>
     <string name="password_cleared">Password protection disabled.</string>
     <string name="password_set">Password protection enabled.</string>
     <string name="folder_not_accessible_select_again">The previously selected folder is no longer accessible. Please select it again.</string>
@@ -72,6 +80,9 @@
     <string name="no_files_in_shared_folder">No files here. Upload some!</string>
     <string name="action_share_file">Share</string>
     <string name="action_delete_file">Delete</string>
+    <string name="action_rename_contextual">Rename</string>
+    <string name="rename_dialog_title">Rename File</string>
+    <string name="rename_error">Failed to rename file.</string>
     <string name="confirm_delete_file_title">Confirm Delete</string>
     <string name="confirm_delete_file_message">Are you sure you want to delete "%s"? This cannot be undone.</string>
     <string name="file_deleted_successfully">File "%s" deleted.</string>
@@ -134,6 +145,12 @@
     <string name="qr_code_content_description">QR code for server connection</string>
     <string name="qr_code_generation_failed">Failed to generate QR code</string>
     <string name="no_ip_available">No IP address available</string>
+    
+    <!-- Storage Strings -->
+    <string name="total_storage">Total: %s</string>
+    <string name="free_storage">Free: %s</string>
+    <string name="storage_usage_title">Storage Insights</string>
+    <string name="server_dashboard">Server Dashboard</string>
 
 
 </resources>

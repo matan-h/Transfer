@@ -4,7 +4,10 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Transfer App</title>
+    <meta name="theme-color" content="#6366f1">
+    <link rel="manifest" href="/assets/manifest.json">
+    <link rel="apple-touch-icon" href="/assets/icon-192.png">
+    <title>Transfer - Premium File Sharing</title>
     <link rel="stylesheet" href="/assets/style.css">
 </head>
 
@@ -12,6 +15,13 @@
     <header>
         <h1>Transfer</h1>
         <p>Manage your files wirelessly</p>
+        <button id="pwa-install-btn" class="pwa-install-button" style="display: none;">
+            Install App
+        </button>
+        <div id="connected-badge" title="Connected devices"
+            style="position:absolute;top:1.5rem;left:1.5rem;background:var(--glass-bg);border:1px solid var(--glass-border);backdrop-filter:blur(4px);border-radius:12px;padding:6px 14px;font-size:0.85rem;color:var(--text-secondary);display:none;">
+            <span id="connected-count">0</span> device(s)
+        </div>
         <button id="theme-toggle" class="theme-toggle-button" aria-label="Toggle theme">
             <!-- Sun icon for light mode, Moon for dark mode -->
             <span id="theme-icon">🌙</span>
@@ -31,7 +41,13 @@
             </div>
             <div id="drop-zone">
                 <p>Drag & drop files here or click to select</p>
-                <input type="file" id="file-input" multiple>
+                <div style="display: flex; gap: 10px; justify-content: center; margin-top: 15px;">
+                    <button id="select-files-btn" class="secondary-button">Select Files</button>
+                    <button id="select-folder-btn" class="secondary-button" title="Upload an entire folder">Upload
+                        Folder</button>
+                </div>
+                <input type="file" id="file-input" multiple style="display: none;">
+                <input type="file" id="folder-input" webkitdirectory directory multiple style="display: none;">
             </div>
             <div id="upload-progress-container">
                 <!-- Upload progress items will be dynamically added here -->
@@ -41,22 +57,66 @@
         <section id="files-section">
             <div id="files-header-container" class="header-container">
                 <h2>Available Files</h2>
-                <div id="files-actions">
+                <div id="files-actions" style="display: flex; gap: 10px; align-items: center;">
+                    <button id="view-toggle-button" class="icon-button" title="Toggle Grid View">
+                        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="20" height="20"
+                            fill="currentColor">
+                            <path
+                                d="M4 4h4v4H4V4zm6 0h4v4h-4V4zm6 0h4v4h-4V4zM4 10h4v4H4v-4zm6 0h4v4h-4v-4zm6 0h4v4h-4v-4zM4 16h4v4H4v-4zm6 0h4v4h-4v-4zm6 0h4v4h-4v-4z" />
+                        </svg>
+                    </button>
                     <button id="download-all-zip-button" style="display: none;">Download All as Zip</button>
                 </div>
             </div>
 
+
+            <div id="storage-section" class="storage-container">
+                <div class="storage-info-header">
+                    <span class="storage-title">Device Storage</span>
+                    <div class="storage-stats">
+                        <span id="storage-free">Loading...</span> free of <span id="storage-total">...</span>
+                    </div>
+                </div>
+                <div class="storage-progress-wrapper">
+                    <div id="storage-progress-bar" class="storage-progress-fill" style="width: 0%"></div>
+                </div>
+            </div>
+
+
+
+
+            <div id="search-container" class="search-wrapper">
+                <div class="search-box">
+                    <input type="text" id="search-input" placeholder="Search files..." autocomplete="off">
+                    <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round">
+                        <circle cx="11" cy="11" r="8"></circle>
+                        <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                    </svg>
+                </div>
+            </div>
+
+            </div>
+
+            <!-- Breadcrumbs Navigation -->
+            <div id="breadcrumbs-container" class="breadcrumbs-wrapper"
+                style="margin-bottom: 15px; display: flex; align-items: center; gap: 5px; font-weight: 500;">
+                <span class="breadcrumb-item" data-path=""
+                    style="cursor: pointer; color: var(--primary-color);">Home</span>
+                <!-- Dynamic breadcrumbs will be injected here -->
+            </div>
 
             <div class="table-container">
                 <table id="files-table">
                     <thead>
                         <tr>
                             <th><input type="checkbox" id="select-all-checkbox"></th>
-                            <th>Name</th>
-                            <th>Size</th>
-                            <th>Last Modified</th>
-                            <th>Type</th>
-                            <th>Actions</th> <!-- Re-added Actions header -->
+                            <th data-sort="name" class="sortable">Name <span class="sort-arrow"></span></th>
+                            <th data-sort="size" class="sortable">Size <span class="sort-arrow"></span></th>
+                            <th data-sort="lastModified" class="sortable">Last Modified <span class="sort-arrow"></span>
+                            </th>
+                            <th data-sort="type" class="sortable">Type <span class="sort-arrow"></span></th>
+                            <th>Actions</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -66,6 +126,35 @@
             </div>
             <p id="no-files-message" style="display:none;">No files found in the shared folder.</p>
         </section>
+
+        <section id="activity-section">
+            <h2>📝 Activity Log</h2>
+            <div id="activity-log" class="activity-log-container">
+                <p style="color:var(--text-secondary);text-align:center;">Loading activity...</p>
+            </div>
+        </section>
+
+        <!-- Batch Action Bar -->
+        <div id="batch-action-bar" class="batch-bar">
+            <div class="batch-info">
+                <span id="batch-count">0</span> items selected
+            </div>
+            <div class="batch-buttons">
+                <button id="batch-download-button" class="batch-btn download">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
+                        <path d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z" />
+                    </svg>
+                    Download
+                </button>
+                <button id="batch-delete-button" class="batch-btn delete">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
+                        <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" />
+                    </svg>
+                    Delete
+                </button>
+                <button id="batch-clear-button" class="batch-btn clear">Clear</button>
+            </div>
+        </div>
     </main>
 
     <footer>
@@ -84,6 +173,31 @@
                 <button id="modal-confirm-button" class="delete-button">Delete</button>
                 <button id="modal-cancel-button">Cancel</button>
             </div>
+        </div>
+    </div>
+
+    <!-- Rename Modal HTML -->
+    <div id="rename-modal-overlay" class="modal-overlay">
+        <div class="modal-content">
+            <p id="rename-modal-message">Rename file:</p>
+            <input type="text" id="rename-input"
+                style="width: 100%; padding: 8px; margin-top: 10px; box-sizing: border-box; border-radius: 4px; border: 1px solid var(--border-color); background-color: var(--secondary-bg-color); color: var(--text-color);"
+                placeholder="New filename">
+            <div class="modal-buttons" style="margin-top: 15px;">
+                <button id="modal-rename-confirm-button" class="action-button">Rename</button>
+                <button id="modal-rename-cancel-button">Cancel</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Media Gallery Overlay HTML -->
+    <div id="media-gallery-overlay" class="modal-overlay">
+        <div id="media-gallery-content">
+            <!-- Image or Video will be injected here -->
+        </div>
+        <div class="gallery-controls">
+            <button id="gallery-download-button">Download</button>
+            <button id="gallery-close-button">Close</button>
         </div>
     </div>
 

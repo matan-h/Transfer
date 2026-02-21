@@ -282,7 +282,7 @@ class AppFlowTest {
         // sanity-check & build serverUrl
         Assert.assertTrue(
             "IP text didn’t match expected pattern",
-            Pattern.compile("\\d+\\.\\d+\\.\\d+\\.\\d+:${Constants.SERVER_PORT}")
+            Pattern.compile("\\d+\\.\\d+\\.\\d+\\.\\d+:${Constants.DEFAULT_SERVER_PORT}")
                 .matcher(ipText)
                 .matches()
         )
@@ -469,7 +469,7 @@ class AppFlowTest {
         val files = filesJson?.array("files")
         val largeFileEntry =
             files?.map { it.jsonObject }?.firstOrNull { it.string("name") == largeFileName }
-        Assert.assertNotNull("Large file not found in /api/files JSON response.", largeFileEntry)
+        Assert.assertNotNull("Large file not in /api/files JSON response.", largeFileEntry)
         Assert.assertEquals(
             "Reported file size mismatch.",
             largeFileSize,

@@ -1,57 +1,75 @@
-<?xml version="1.0" encoding="utf-8"?>
-<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:padding="12dp"
+    android:layout_marginHorizontal="16dp"
+    android:layout_marginVertical="6dp"
+    app:cardCornerRadius="16dp"
+    app:cardElevation="2dp"
+    app:strokeWidth="1dp"
+    app:strokeColor="@color/divider_color"
+    app:cardBackgroundColor="@color/card_background_color"
     android:clickable="true"
-    android:focusable="true">
+    android:focusable="true"
+    android:foreground="?attr/selectableItemBackground">
 
-<ImageView
-android:id="@+id/ivFileIcon"
-android:layout_width="40dp"
-android:layout_height="40dp"
-android:src="@drawable/ic_file_generic"
-    app:layout_constraintStart_toStartOf="parent"
-    app:layout_constraintTop_toTopOf="parent"
-    app:layout_constraintBottom_toBottomOf="parent"
-    android:contentDescription="@string/file_type_icon" />
+    <androidx.constraintlayout.widget.ConstraintLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:padding="16dp">
 
-<TextView
-android:id="@+id/tvFileName"
-android:layout_width="0dp"
-android:layout_height="wrap_content"
-android:layout_marginStart="12dp"
-android:textAppearance="?attr/textAppearanceListItem"
-android:textSize="16sp"
-    app:layout_constraintStart_toEndOf="@id/ivFileIcon"
-    app:layout_constraintTop_toTopOf="@id/ivFileIcon"
-    app:layout_constraintEnd_toStartOf="@+id/ivSelectionCheck"
-    tools:text="MyDocument.pdf" />
+        <ImageView
+            android:id="@+id/ivFileIcon"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_file_generic"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent"
+            android:contentDescription="@string/file_type_icon" />
 
-<TextView
-android:id="@+id/tvFileSize"
-android:layout_width="0dp"
-android:layout_height="wrap_content"
-android:textAppearance="?attr/textAppearanceListItemSecondary"
-android:textSize="12sp"
-android:textColor="?android:attr/textColorSecondary" 
-    app:layout_constraintStart_toStartOf="@id/tvFileName"
-    app:layout_constraintTop_toBottomOf="@id/tvFileName"
-    app:layout_constraintEnd_toEndOf="@id/tvFileName"
-    tools:text="1.2 MB" />
+        <TextView
+            android:id="@+id/tvFileName"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="16dp"
+            android:textSize="17sp"
+            android:textStyle="bold"
+            android:textColor="?android:attr/textColorPrimary"
+            android:ellipsize="middle"
+            android:singleLine="true"
+            app:layout_constraintEnd_toStartOf="@+id/ivSelectionCheck"
+            app:layout_constraintStart_toEndOf="@id/ivFileIcon"
+            app:layout_constraintTop_toTopOf="@id/ivFileIcon"
+            tools:text="Extreme_Transfer_Optimization.mp4" />
 
-<ImageView
-android:id="@+id/ivSelectionCheck"
-android:layout_width="24dp"
-android:layout_height="24dp"
-android:src="@drawable/ic_check_circle"
-app:layout_constraintEnd_toEndOf="parent"
-app:layout_constraintTop_toTopOf="parent"
-app:layout_constraintBottom_toBottomOf="parent"
-android:visibility="gone"
-app:tint="?attr/colorAccent" 
-    android:contentDescription="@string/selection_indicator"/>
+        <TextView
+            android:id="@+id/tvFileSize"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textSize="13sp"
+            android:textColor="?android:attr/textColorSecondary"
+            app:layout_constraintBottom_toBottomOf="@id/ivFileIcon"
+            app:layout_constraintEnd_toEndOf="@id/tvFileName"
+            app:layout_constraintStart_toStartOf="@id/tvFileName"
+            app:layout_constraintTop_toBottomOf="@id/tvFileName"
+            tools:text="1.2 GB • 2 hours ago" />
+
+        <ImageView
+            android:id="@+id/ivSelectionCheck"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:src="@drawable/ic_check_circle"
+            android:visibility="gone"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintTop_toTopOf="parent"
+            app:tint="@color/primary_600"
+            android:contentDescription="@string/selection_indicator"
+            tools:visibility="visible" />
 
     </androidx.constraintlayout.widget.ConstraintLayout>
+</com.google.android.material.card.MaterialCardView>

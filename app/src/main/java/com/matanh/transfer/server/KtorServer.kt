@@ -50,6 +50,7 @@ import io.ktor.util.AttributeKey
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.copyTo
+import io.ktor.utils.io.jvm.javaio.toInputStream
 import io.ktor.utils.io.jvm.javaio.toOutputStream
 import io.ktor.utils.io.writeFully
 import kotlinx.coroutines.Dispatchers
@@ -69,6 +70,19 @@ import java.util.zip.ZipOutputStream
 
 const val TAG_KTOR_MODULE = "TransferKtorModule"
 private val logger = Timber.tag(TAG_KTOR_MODULE)
+
+// --- Connected Clients Tracking ---
+private val connectedClients = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+// --- Activity Log ---
+data class LogEntry(val timestamp: Long, val action: String, val fileName: String, val clientIp: String)
+private val activityLog = java.util.Collections.synchronizedList(mutableListOf<LogEntry>())
+
+fun addLogEntry(action: String, fileName: String, clientIp: String) {
+    activityLog.add(LogEntry(System.currentTimeMillis(), action, fileName, clientIp))
+    // Keep last 500 entries
+    while (activityLog.size > 500) activityLog.removeAt(0)
+}
 
 // --- Custom Plugins (CurlDetectorPlugin, IpAddressApprovalPlugin) ---
 private val IsCurlRequestKey = AttributeKey<Boolean>("IsCurlRequestKey")
@@ -91,9 +105,10 @@ val IpAddressApprovalPlugin = createApplicationPlugin(name = "IpAddressApprovalP
             return@onCall
         }
         val clientIp = call.request.origin.remoteHost
-        logger.d("IP Approval: Checking IP $clientIp")
+        val userAgent = call.request.headers["User-Agent"]
+        logger.d("IP Approval: Checking IP $clientIp (User-Agent: $userAgent)")
         if (service.isIpPermissionRequired()) {
-            val approved = service.requestIpApprovalFromClient(clientIp)
+            val approved = service.requestIpApprovalFromClient(clientIp, userAgent)
             if (!approved) {
                 logger.w("IP Approval: IP $clientIp denied access.")
                 call.respond(HttpStatusCode.Forbidden, "Access denied by host device.")
@@ -111,11 +126,26 @@ suspend fun handleFileDownload(
     call: RoutingCall,
     context: Context,
     baseDocumentFile: DocumentFile,
-    fileName: String
+    fileName: String,
+    relativePath: String = ""
 ) {
     // 1. URL Decode filename - done automatically by the browser
     // 2. Locate & validate
-    val target = baseDocumentFile.findFile(fileName)
+    var currentDir = baseDocumentFile
+    if (relativePath.isNotEmpty()) {
+        val parts = relativePath.split("/")
+        for (part in parts) {
+            if (part.isEmpty()) continue
+            val nextDir = currentDir.findFile(part)
+            if (nextDir != null && nextDir.isDirectory) {
+                currentDir = nextDir
+            } else {
+                return call.respond(HttpStatusCode.NotFound, "Directory not found: $relativePath")
+            }
+        }
+    }
+
+    val target = currentDir.findFile(fileName)
     if (target == null || !target.isFile || !target.canRead()) {
         return call.respond(HttpStatusCode.NotFound, "File not found: $fileName")
     }
@@ -143,7 +173,7 @@ suspend fun handleFileDownload(
                 // Stream in a single IO-optimized coroutine
                 withContext(Dispatchers.IO) {
                     inputStream.use { stream ->
-                        val buffer = ByteArray(256 * 1024) // 256 KB chunks
+                        val buffer = ByteArray(1024 * 1024) // 1 MB chunks
                         while (true) {
                             val bytesRead = stream.read(buffer)
                             if (bytesRead == -1) break
@@ -170,11 +200,32 @@ suspend fun handleFileUpload(
     baseDocumentFile: DocumentFile,
     originalFileName: String,
     byteReadChannelProvider: suspend () -> ByteReadChannel,
-    notifyService: () -> Unit
+    notifyService: () -> Unit,
+    relativePath: String = ""
 ): Pair<String?, String?> {
 
+    var currentDir = baseDocumentFile
+    var finalFileName = originalFileName
+
+    if (relativePath.isNotEmpty() && relativePath.contains("/")) {
+        val parts = relativePath.split("/")
+        finalFileName = parts.last()
+        
+        for (i in 0 until parts.size - 1) {
+            val folderName = parts[i].replace(Regex("""(^\s+|\s+$|^\.\.|[\\/])"""), "_")
+            if (folderName.isEmpty()) continue
+            
+            val nextDir = currentDir.findFile(folderName)
+            if (nextDir != null && nextDir.isDirectory) {
+                currentDir = nextDir
+            } else if (nextDir == null) {
+                currentDir = currentDir.createDirectory(folderName) ?: currentDir
+            }
+        }
+    }
+
     // 1. Sanitize and ensure unique filename
-    val sanitizedFileName = originalFileName.replace(Regex("""(^\\s+|\\s+\$|^\\.\\.|[\\/])"""), "_")
+    val sanitizedFileName = finalFileName.replace(Regex("""(^\s+|\s+$|^\.\.|[\\/])"""), "_")
     /*
     ^\s+ - Leading whitespace
     \s+$ - Trailing whitespace
@@ -186,11 +237,11 @@ suspend fun handleFileUpload(
     val nameWithoutExt = sanitizedFileName.substringBeforeLast('.', sanitizedFileName)
     val extension = sanitizedFileName.substringAfterLast('.', "")
     val uniqueFileName =
-        FileUtils.generateUniqueFileName(baseDocumentFile, nameWithoutExt, extension)
+        FileUtils.generateUniqueFileName(currentDir, nameWithoutExt, extension)
 
     // Always create with no specific mime (prevent the provider from adding a file extension)
     val effectiveMimeType = ContentType.Application.OctetStream.toString()
-    val newFileDoc = baseDocumentFile.createFile(effectiveMimeType, uniqueFileName)
+    val newFileDoc = currentDir.createFile(effectiveMimeType, uniqueFileName)
     if (newFileDoc == null || !newFileDoc.canWrite()) {
         logger.e("Failed to create document file for upload: $uniqueFileName")
         return null to "Failed to create file."
@@ -200,8 +251,13 @@ suspend fun handleFileUpload(
         val byteReadChannel = byteReadChannelProvider()
 
         context.contentResolver.openOutputStream(newFileDoc.uri)?.use { outputStream ->
-            val channel = Channels.newChannel(outputStream)
-            byteReadChannel.copyTo(channel)
+            val buffer = ByteArray(1024 * 1024) // 1MB buffer for speed
+            val inputStream = byteReadChannel.toInputStream()
+            var bytesRead: Int
+            while (inputStream.read(buffer).also { bytesRead = it } != -1) {
+                outputStream.write(buffer, 0, bytesRead)
+            }
+            outputStream.flush()
         } ?: throw Exception("Cannot open output stream for ${newFileDoc.uri}")
 
         logger.i("File '$uniqueFileName' uploaded successfully.")
@@ -214,15 +270,100 @@ suspend fun handleFileUpload(
     }
 }
 
+suspend fun handleFileChunkUpload(
+    context: Context,
+    baseDocumentFile: DocumentFile,
+    originalFileName: String,
+    chunkIndex: Int,
+    totalChunks: Int,
+    byteReadChannelProvider: suspend () -> ByteReadChannel,
+    notifyService: () -> Unit,
+    relativePath: String = ""
+): Pair<String?, String?> {
+    val tempFile = java.io.File(context.cacheDir, "upload_part_$originalFileName")
+
+    if (chunkIndex == 0 && tempFile.exists()) {
+        tempFile.delete()
+    }
+
+    try {
+        val byteReadChannel = byteReadChannelProvider()
+        java.io.FileOutputStream(tempFile, true).use { outputStream ->
+            val buffer = ByteArray(1024 * 1024)
+            val inputStream = byteReadChannel.toInputStream()
+            var bytesRead: Int
+            while (inputStream.read(buffer).also { bytesRead = it } != -1) {
+                outputStream.write(buffer, 0, bytesRead)
+            }
+            outputStream.flush()
+        }
+
+        if (chunkIndex == totalChunks - 1) {
+            // All chunks received, move to final DocumentFile
+            var currentDir = baseDocumentFile
+            var finalFileName = originalFileName
+
+            if (relativePath.isNotEmpty() && relativePath.contains("/")) {
+                val parts = relativePath.split("/")
+                finalFileName = parts.last()
+                
+                for (i in 0 until parts.size - 1) {
+                    val folderName = parts[i].replace(Regex("""(^\s+|\s+$|^\.\.|[\\/])"""), "_")
+                    if (folderName.isEmpty()) continue
+                    
+                    val nextDir = currentDir.findFile(folderName)
+                    if (nextDir != null && nextDir.isDirectory) {
+                        currentDir = nextDir
+                    } else if (nextDir == null) {
+                        currentDir = currentDir.createDirectory(folderName) ?: currentDir
+                    }
+                }
+            }
+
+            val sanitizedFileName = finalFileName.replace(Regex("""(^\s+|\s+$|^\.\.|[\\/])"""), "_")
+            val nameWithoutExt = sanitizedFileName.substringBeforeLast('.', sanitizedFileName)
+            val extension =  sanitizedFileName.substringAfterLast('.', "")
+            val uniqueFileName = FileUtils.generateUniqueFileName(currentDir, nameWithoutExt, extension)
+
+            val newFileDoc = currentDir.createFile(ContentType.Application.OctetStream.toString(), uniqueFileName)
+                ?: throw Exception("Failed to create final document file")
+
+            context.contentResolver.openOutputStream(newFileDoc.uri)?.use { outputStream ->
+                tempFile.inputStream().use { input ->
+                    input.copyTo(outputStream)
+                }
+            } ?: throw Exception("Cannot open output stream for final file")
+
+            tempFile.delete()
+            notifyService()
+            return uniqueFileName to null
+        } else {
+            return "chunk_received" to null
+        }
+    } catch (e: Exception) {
+        logger.e(e, "Error during chunk upload")
+        return null to e.localizedMessage
+    }
+}
+
 fun handleFileDelete(
     baseDocumentFile: DocumentFile,
     fileName: String,
-    notifyService: () -> Unit
+    notifyService: () -> Unit,
+    relativePath: String = ""
 ): Pair<Boolean, String?> {
+    var currentDir = baseDocumentFile
+    if (relativePath.isNotEmpty()) {
+        val parts = relativePath.split("/")
+        for (part in parts) {
+            if (part.isEmpty()) continue
+            currentDir = currentDir.findFile(part) ?: return false to "Directory not found: $relativePath"
+        }
+    }
 
-    val fileToDeleteDoc = baseDocumentFile.findFile(fileName)
-    if (fileToDeleteDoc == null || !fileToDeleteDoc.exists()) {
-        return false to "File not found: $fileName"
+    val fileToDeleteDoc = currentDir.findFile(fileName)
+    if (fileToDeleteDoc == null || (!fileToDeleteDoc.exists())) {
+        return false to "File/Folder not found: $fileName"
     }
     return if (fileToDeleteDoc.delete()) {
         logger.i("File deleted successfully: $fileName")
@@ -233,13 +374,70 @@ fun handleFileDelete(
         false to "Failed to delete file: $fileName"
     }
 }
+
+fun handleFileRename(
+    baseDocumentFile: DocumentFile,
+    oldName: String,
+    newName: String,
+    notifyService: () -> Unit,
+    relativePath: String = ""
+): Pair<Boolean, String?> {
+    var currentDir = baseDocumentFile
+    if (relativePath.isNotEmpty()) {
+        val parts = relativePath.split("/")
+        for (part in parts) {
+            if (part.isEmpty()) continue
+            currentDir = currentDir.findFile(part) ?: return false to "Directory not found: $relativePath"
+        }
+    }
+
+    val fileToRenameDoc = currentDir.findFile(oldName)
+    if (fileToRenameDoc == null || !fileToRenameDoc.exists()) {
+        return false to "File not found: $oldName"
+    }
+    
+    // Check if newName already exists
+    if (currentDir.findFile(newName) != null) {
+        return false to "A file with the name '$newName' already exists."
+    }
+
+    return try {
+        if (fileToRenameDoc.renameTo(newName)) {
+            logger.i("File renamed successfully from $oldName to $newName")
+            notifyService()
+            true to null
+        } else {
+            logger.e("Failed to rename file: $oldName")
+            false to "Failed to rename file."
+        }
+    } catch (e: Exception) {
+        logger.e(e, "Exception during file rename")
+        false to "Error renaming file: ${e.localizedMessage}"
+    }
+}
+
 suspend fun handleZipDownload(
     call: RoutingCall,
     context: Context,
     baseDocumentFile: DocumentFile,
-    requestedFileNames: List<String>?
+    requestedFileNames: List<String>?,
+    relativePath: String = ""
 ) {
-    val allFiles = baseDocumentFile.listFiles().filter { it.isFile && it.canRead() }
+    var currentDir = baseDocumentFile
+    if (relativePath.isNotEmpty()) {
+        val parts = relativePath.split("/")
+        for (part in parts) {
+            if (part.isEmpty()) continue
+            val nextDir = currentDir.findFile(part)
+            if (nextDir != null && nextDir.isDirectory) {
+                currentDir = nextDir
+            } else {
+                return call.respond(HttpStatusCode.NotFound, "Directory not found: $relativePath")
+            }
+        }
+    }
+
+    val allFiles = currentDir.listFiles().filter { it.isFile && it.canRead() }
 
     // Logic: If requestedFileNames is null or empty, take everything.
     // Otherwise, filter allFiles to match the names in requestedFileNames.
@@ -254,7 +452,15 @@ suspend fun handleZipDownload(
             text = "No files found to zip",
             status = HttpStatusCode.UnprocessableEntity
         )
+    }
 
+    val totalZipSize = filesToZip.sumOf { it.length() }
+    val maxZipSize = 4L * 1024 * 1024 * 1024 // 4GB
+    if (totalZipSize > maxZipSize) {
+        return call.respondText(
+            text = "Total size of requested files exceeds the 4GB limit for zip downloads.",
+            status = HttpStatusCode.PayloadTooLarge
+        )
     }
 
     val zipFileName = "transfer_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())}.zip"
@@ -274,7 +480,7 @@ suspend fun handleZipDownload(
                 withContext(Dispatchers.IO) {
                     val outputStream: OutputStream = channel.toOutputStream()
                     ZipOutputStream(outputStream).use { zipOut ->
-                        val buffer = ByteArray(256 * 1024)
+                        val buffer = ByteArray(1024 * 1024) // 1MB buffer for speed
                         for (file in filesToZip) {
                             val name = file.name ?: continue
                             zipOut.putNextEntry(ZipEntry(name))
@@ -341,6 +547,7 @@ fun Application.ktorServer(
         allowHeader(HttpHeaders.ContentType)
         allowHeader(HttpHeaders.Authorization)
         allowHeader("X-File-Name")
+        allowHeader("X-Relative-Path")
         anyHost()
         allowCredentials = true
     }
@@ -397,8 +604,27 @@ fun Application.ktorServer(
 
                 get("/files") {
                     try {
-                        val filesList = baseDocumentFile.listFiles()
-                            .filter { it.isFile && it.canRead() }
+                        val relativePath = call.request.queryParameters["path"] ?: ""
+                        var currentDir = baseDocumentFile
+
+                        // Traverse path to find the requested directory
+                        if (relativePath.isNotEmpty()) {
+                            val parts = relativePath.split("/")
+                            for (part in parts) {
+                                if (part.isEmpty()) continue
+                                val nextDir = currentDir?.findFile(part)
+                                if (nextDir != null && nextDir.isDirectory) {
+                                    currentDir = nextDir
+                                } else {
+                                    // Path not found or is not a directory
+                                    call.respond(HttpStatusCode.NotFound, "Directory not found")
+                                    return@get
+                                }
+                            }
+                        }
+
+                        val filesList = (currentDir?.listFiles() ?: emptyArray())
+                            .filter { it.canRead() } // Include both files and directories
                             .mapNotNull { docFile ->
                                 val lastModifiedDate = Date(docFile.lastModified())
                                 val dateFormat = SimpleDateFormat(
@@ -407,18 +633,17 @@ fun Application.ktorServer(
                                 ).apply {
                                     timeZone = TimeZone.getDefault()
                                 }
+                                val isDir = docFile.isDirectory
                                 FileInfo(
                                     name = docFile.name ?: "Unknown",
-                                    size = docFile.length(),
-                                    formattedSize = FileUtils.formatFileSize(docFile.length()),
+                                    size = if (isDir) 0L else docFile.length(),
+                                    formattedSize = if (isDir) "" else FileUtils.formatFileSize(docFile.length()),
                                     lastModified = dateFormat.format(lastModifiedDate),
-                                    type = docFile.type ?: "unknown",
-                                    downloadUrl = "/api/download/${
-                                        URLEncoder.encode(
-                                            docFile.name,
-                                            "UTF-8"
-                                        ).replace("+", "%20")
-                                    }" // URL-encode the filename using the correct way for path segments.
+                                    type = if (isDir) "directory" else (docFile.type ?: "unknown"),
+                                    downloadUrl = if (isDir) "" else "/api/download/${
+                                        URLEncoder.encode(docFile.name ?: "", "UTF-8").replace("+", "%20")
+                                    }",
+                                    isDirectory = isDir
                                 )
                             }
                         logger.d("Files list: $filesList")
@@ -437,22 +662,85 @@ fun Application.ktorServer(
                         call.respond(HttpStatusCode.BadRequest, "File name missing.")
                         return@get
                     }
-                    handleFileDownload(call, applicationContext, baseDocumentFile, fileNameEncoded)
+                    val path = call.request.queryParameters["path"] ?: ""
+                    handleFileDownload(call, applicationContext, baseDocumentFile, fileNameEncoded, path)
                 }
                 get("/zip") {
-                    handleZipDownload(call, applicationContext, baseDocumentFile,null)
+                    val path = call.request.queryParameters["path"] ?: ""
+                    handleZipDownload(call, applicationContext, baseDocumentFile, null, path)
                 }
-                post("/zip"){
+                post("/zip") {
                     val files = call.receiveParameters().getAll("f")
-
-                    handleZipDownload(call, applicationContext, baseDocumentFile, files)
-
+                    val path = call.request.queryParameters["path"] ?: ""
+                    handleZipDownload(call, applicationContext, baseDocumentFile, files, path)
                 }
 
+                get("/clients") {
+                    val now = System.currentTimeMillis()
+                    val clientIp = call.request.origin.remoteAddress
+                    connectedClients[clientIp] = now
+                    connectedClients.entries.removeIf { (_, ts) -> now - ts > 30_000 }
+                    val clientList = connectedClients.keys.toList()
+                    call.respondText(
+                        org.json.JSONObject().apply {
+                            put("count", clientList.size)
+                            put("clients", org.json.JSONArray(clientList))
+                        }.toString(),
+                        ContentType.Application.Json
+                    )
+                }
+
+                get("/encryption-key") {
+                    val prefs = applicationContext.getSharedPreferences(
+                        com.matanh.transfer.util.Constants.SHARED_PREFS_NAME, Context.MODE_PRIVATE
+                    )
+                    val enabled = prefs.getBoolean("pref_key_encryption_enabled", false)
+                    if (!enabled) {
+                        call.respond(HttpStatusCode.OK, mapOf("enabled" to false, "key" to ""))
+                        return@get
+                    }
+                    var key = com.matanh.transfer.util.EncryptionUtils.getKeyBase64()
+                    if (key == null) {
+                        key = com.matanh.transfer.util.EncryptionUtils.generateKey()
+                    }
+                    call.respond(HttpStatusCode.OK, mapOf("enabled" to true, "key" to key))
+                }
+
+                get("/logs") {
+                    val logs = activityLog.toList().reversed().map { entry ->
+                        mapOf(
+                            "timestamp" to entry.timestamp,
+                            "action" to entry.action,
+                            "fileName" to entry.fileName,
+                            "clientIp" to entry.clientIp
+                        )
+                    }
+                    call.respond(HttpStatusCode.OK, mapOf("logs" to logs))
+                }
+
+                get("/storage") {
+                    try {
+                        val path = applicationContext.getExternalFilesDir(null) ?: applicationContext.filesDir
+                        val stat = android.os.StatFs(path.path)
+                        val blockSize = stat.blockSizeLong
+                        val totalBlocks = stat.blockCountLong
+                        val availableBlocks = stat.availableBlocksLong
+
+                        val totalBytes = totalBlocks * blockSize
+                        val availableBytes = availableBlocks * blockSize
+                        val usedBytes = totalBytes - availableBytes
+                        val usagePercentage = if (totalBytes > 0) ((usedBytes * 100) / totalBytes).toInt() else 0
+
+                        call.respond(StorageResponse(totalBytes, availableBytes, usedBytes, usagePercentage))
+                    } catch (e: Exception) {
+                        call.respond(HttpStatusCode.InternalServerError, ErrorResponse("Failed to get storage info"))
+                    }
+                }
 
                 post("/upload") {
                     var filesUploadedCount = 0
                     val uploadedFileNames = mutableListOf<String>()
+                    val headerRelativePath = call.request.headers["X-Relative-Path"] ?: ""
                     try {
                         val multipart = call.receiveMultipart(formFieldLimit = Long.MAX_VALUE) // allow more then 50MB (#3)
                         multipart.forEachPart { part ->
@@ -465,11 +753,13 @@ fun Application.ktorServer(
                                         baseDocumentFile = baseDocumentFile,
                                         originalFileName = originalFileName,
                                         byteReadChannelProvider = { part.provider() },
-                                        notifyService = { fileServerService.notifyFilePushed() }
+                                        notifyService = { fileServerService.notifyFilePushed(originalFileName) },
+                                        relativePath = headerRelativePath
                                     )
                                     if (fileName != null) {
                                         uploadedFileNames.add(fileName)
                                         filesUploadedCount++
+                                        addLogEntry("upload", fileName, call.request.origin.remoteAddress)
                                     } else {
                                         logger.e("Upload failed for $originalFileName: $error")
                                     }
@@ -506,11 +796,69 @@ fun Application.ktorServer(
                     }
                 }
 
+                post("/upload/chunk") {
+                    try {
+                        val fileName = call.request.headers["X-File-Name"]?.let { java.net.URLDecoder.decode(it, "UTF-8") }
+                        val chunkIndex = call.request.headers["X-Chunk-Index"]?.toIntOrNull()
+                        val totalChunks = call.request.headers["X-Total-Chunks"]?.toIntOrNull()
+                        val relativePath = call.request.headers["X-Relative-Path"]?.let { java.net.URLDecoder.decode(it, "UTF-8") } ?: ""
+
+                        if (fileName == null || chunkIndex == null || totalChunks == null) {
+                            call.respond(HttpStatusCode.BadRequest, "Missing chunk headers")
+                            return@post
+                        }
+
+                        val multipart = call.receiveMultipart()
+                        var chunkUploaded = false
+                        var finalFileName: String? = null
+                        var uploadError: String? = null
+
+                        multipart.forEachPart { part ->
+                            if (part is PartData.FileItem) {
+                                val (result, error) = handleFileChunkUpload(
+                                    context = applicationContext,
+                                    baseDocumentFile = baseDocumentFile,
+                                    originalFileName = fileName,
+                                    chunkIndex = chunkIndex,
+                                    totalChunks = totalChunks,
+                                    byteReadChannelProvider = { part.provider() },
+                                    notifyService = { fileServerService.notifyFilePushed(fileName) },
+                                    relativePath = relativePath
+                                )
+                                if (result != null) {
+                                    chunkUploaded = true
+                                    if (result != "chunk_received") {
+                                        finalFileName = result
+                                    }
+                                } else {
+                                    uploadError = error
+                                }
+                            }
+                            part.dispose()
+                        }
+
+                        if (chunkUploaded) {
+                            if (finalFileName != null) {
+                                addLogEntry("upload", finalFileName!!, call.request.origin.remoteAddress)
+                                call.respond(HttpStatusCode.OK, "File fully uploaded: $finalFileName")
+                            } else {
+                                call.respond(HttpStatusCode.OK, "Chunk $chunkIndex received")
+                            }
+                        } else {
+                            call.respond(HttpStatusCode.InternalServerError, "Chunk upload failed: $uploadError")
+                        }
+                    } catch (e: Exception) {
+                        logger.e(e, "Exception during chunk upload")
+                        call.respond(HttpStatusCode.InternalServerError, "Chunk upload error: ${e.localizedMessage}")
+                    }
+                }
+
                 post("/delete") {
                     try {
                         val requestBody = call.receiveText()
                         val jsonObject = JSONObject(requestBody)
                         val fileNameToDelete = jsonObject.optString("filename", "")
+                        val path = jsonObject.optString("path", "")
                         if (fileNameToDelete.isEmpty()) {
                             call.respond(
                                 HttpStatusCode.BadRequest,
@@ -521,9 +869,11 @@ fun Application.ktorServer(
                         val (success, error) = handleFileDelete(
                             baseDocumentFile = baseDocumentFile,
                             fileName = fileNameToDelete,
-                            notifyService = { fileServerService.notifyFilePushed() }
+                            notifyService = { fileServerService.notifyFilePushed(fileNameToDelete) },
+                            relativePath = path
                         )
                         if (success) {
+                            addLogEntry("delete", fileNameToDelete, call.request.origin.remoteAddress)
                             call.respond(
                                 HttpStatusCode.OK,
                                 SuccessResponse("File '$fileNameToDelete' deleted.")
@@ -539,6 +889,48 @@ fun Application.ktorServer(
                         call.respond(
                             HttpStatusCode.InternalServerError,
                             ErrorResponse("Server error during delete: ${e.localizedMessage}")
+                        )
+                    }
+                }
+
+                post("/rename") {
+                    try {
+                        val requestBody = call.receiveText()
+                        val jsonObject = JSONObject(requestBody)
+                        val oldName = jsonObject.optString("oldName", "")
+                        val newName = jsonObject.optString("newName", "")
+                        val path = jsonObject.optString("path", "")
+                        if (oldName.isEmpty() || newName.isEmpty()) {
+                            call.respond(
+                                HttpStatusCode.BadRequest,
+                                ErrorResponse("oldName and newName must be provided.")
+                            )
+                            return@post
+                        }
+                        val (success, error) = handleFileRename(
+                            baseDocumentFile = baseDocumentFile,
+                            oldName = oldName,
+                            newName = newName,
+                            notifyService = { fileServerService.notifyFilePushed(newName) },
+                            relativePath = path
+                        )
+                        if (success) {
+                            addLogEntry("rename", "$oldName -> $newName", call.request.origin.remoteAddress)
+                            call.respond(
+                                HttpStatusCode.OK,
+                                SuccessResponse("File '$oldName' renamed to '$newName'.")
+                            )
+                        } else {
+                            call.respond(
+                                HttpStatusCode.InternalServerError,
+                                ErrorResponse(error ?: "Failed to rename file.")
+                            )
+                        }
+                    } catch (e: Exception) {
+                        logger.e(e,"Error processing rename request")
+                        call.respond(
+                            HttpStatusCode.InternalServerError,
+                            ErrorResponse("Server error during rename: ${e.localizedMessage}")
                         )
                     }
                 }
@@ -561,7 +953,7 @@ fun Application.ktorServer(
                     baseDocumentFile = baseDocumentFile,
                     originalFileName = fileName,
                     byteReadChannelProvider = { call.receiveChannel() },
-                    notifyService = { fileServerService.notifyFilePushed() }
+                    notifyService = { fileServerService.notifyFilePushed(fileName) }
                 )
                 if (uploadedFileName != null) {
                     call.respond(
@@ -592,7 +984,7 @@ fun Application.ktorServer(
                 val (success, error) = handleFileDelete(
                     baseDocumentFile = baseDocumentFile,
                     fileName = fileName,
-                    notifyService = { fileServerService.notifyFilePushed() }
+                    notifyService = { fileServerService.notifyFilePushed(fileName) }
                 )
                 if (success) {
                     call.respondText("File '$fileName' deleted.", status = HttpStatusCode.OK)
@@ -615,7 +1007,8 @@ data class FileInfo(
     val formattedSize: String,
     val lastModified: String,
     val type: String,
-    val downloadUrl: String
+    val downloadUrl: String,
+    val isDirectory: Boolean = false
 )
 
 @Serializable
@@ -626,3 +1019,11 @@ data class ErrorResponse(val error: String)
 
 @Serializable
 data class SuccessResponse(val message: String)
+
+@Serializable
+data class StorageResponse(
+    val totalBytes: Long,
+    val availableBytes: Long,
+    val usedBytes: Long,
+    val usagePercentage: Int
+)

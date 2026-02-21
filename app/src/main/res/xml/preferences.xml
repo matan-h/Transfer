@@ -15,7 +15,22 @@
             app:title="@string/pref_title_password_protect"
             app:summary="@string/pref_summary_password_protect_off"
             app:dialogTitle="@string/pref_dialog_title_set_password"
-            app:useSimpleSummaryProvider="false"/> </PreferenceCategory>
+            app:useSimpleSummaryProvider="false"/>
+
+        <EditTextPreference
+            app:key="@string/pref_key_server_port"
+            app:title="@string/pref_title_server_port"
+            app:summary="@string/pref_summary_server_port"
+            app:dialogTitle="@string/pref_dialog_title_server_port"
+            app:defaultValue="8000"
+            app:useSimpleSummaryProvider="true" />
+
+        <SwitchPreferenceCompat
+            app:key="pref_key_encryption_enabled"
+            app:title="Enable File Encryption"
+            app:summary="Encrypt file transfers with AES-256. The key is shown in the QR dialog."
+            app:defaultValue="false" />
+    </PreferenceCategory>
 
     <Preference
         app:key="pref_key_shared_folder"

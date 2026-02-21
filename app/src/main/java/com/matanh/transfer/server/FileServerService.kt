@@ -17,6 +17,9 @@ import androidx.documentfile.provider.DocumentFile
 import com.matanh.transfer.util.Constants
 import com.matanh.transfer.MainActivity
 import com.matanh.transfer.R
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
+import io.ktor.server.application.Application
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.embeddedServer
@@ -35,7 +38,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import timber.log.Timber
 
-data class IpPermissionRequest(val ipAddress: String, val deferred: CompletableDeferred<Boolean>)
+data class IpPermissionRequest(val ipAddress: String, val userAgent: String?, val deferred: CompletableDeferred<Boolean>)
 
 
 class FileServerService : Service(), SharedPreferences.OnSharedPreferenceChangeListener {
@@ -56,7 +59,8 @@ class FileServerService : Service(), SharedPreferences.OnSharedPreferenceChangeL
     val pullRefresh: SharedFlow<Unit> = _pullRefresh.asSharedFlow()
 
     private lateinit var sharedPreferences: SharedPreferences
-    private val approvedIps = mutableMapOf<String, Long>()
+    // Maps IP -> Pair(expiryTime, deviceLabel)
+    private val approvedIps = mutableMapOf<String, Pair<Long, String?>>()
     private lateinit var networkHelper: NetworkHelper
 
     var currentSharedFolderUri: Uri? = null
@@ -64,11 +68,14 @@ class FileServerService : Service(), SharedPreferences.OnSharedPreferenceChangeL
 
     @Volatile
     private var isActivityInForeground = false
-    private val pendingNotificationRequests = mutableMapOf<String, CompletableDeferred<Boolean>>()
+    private val pendingNotificationRequests = mutableMapOf<String, Pair<String?, CompletableDeferred<Boolean>>>()
 
     private val pendingIntentFlags by lazy {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     }
+
+    private var nsdManager: NsdManager? = null
+    private var nsdRegistrationListener: NsdManager.RegistrationListener? = null
 
     inner class LocalBinder : Binder() {
         fun getService(): FileServerService = this@FileServerService
@@ -77,12 +84,16 @@ class FileServerService : Service(), SharedPreferences.OnSharedPreferenceChangeL
     companion object {
         private val logger = Timber.tag("FileServerServiceKtor")
 
+        var isServerRunning = false
+            private set
+
         // Constants for IP Permission Notification
         const val PERMISSION_NOTIFICATION_CHANNEL_ID = "ip_permission_channel"
-        const val ACTION_IP_PERMISSION_RESPONSE =
-            "com.matanh.transfer.ACTION_IP_PERMISSION_RESPONSE"
+        const val UPLOAD_NOTIFICATION_CHANNEL_ID = "upload_notification_channel"
+        const val ACTION_IP_PERMISSION_RESPONSE = "com.matanh.transfer.ACTION_IP_PERMISSION_RESPONSE"
         const val EXTRA_IP_ADDRESS = "extra_ip_address"
         const val EXTRA_IP_PERMISSION_APPROVED = "extra_ip_permission_approved"
+        private var uploadNotificationId = 5000
     }
 
     override fun onCreate() {
@@ -136,12 +147,12 @@ class FileServerService : Service(), SharedPreferences.OnSharedPreferenceChangeL
             serviceScope.launch {
                 val requestsToForward = pendingNotificationRequests.toMap()
                 pendingNotificationRequests.clear()
-                requestsToForward.forEach { (ip, deferred) ->
+                requestsToForward.forEach { (ip, pair) ->
                     val notificationManager =
                         getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                     notificationManager.cancel(ip.hashCode())
                     logger.d("Forwarding background IP request for $ip to foreground activity.")
-                    _ipPermissionRequests.emit(IpPermissionRequest(ip, deferred))
+                    _ipPermissionRequests.emit(IpPermissionRequest(ip, pair.first, pair.second))
                 }
             }
         }
@@ -154,9 +165,10 @@ class FileServerService : Service(), SharedPreferences.OnSharedPreferenceChangeL
     override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
         val passwordKey = getString(R.string.pref_key_server_password)
         val ipPermissionKey = getString(R.string.pref_key_ip_permission_enabled)
+        val serverPortKey = getString(R.string.pref_key_server_port)
 
         // Check if a setting that requires a server restart was changed
-        if (key == passwordKey || key == ipPermissionKey) {
+        if (key == passwordKey || key == ipPermissionKey || key == serverPortKey) {
             // Only restart if the server is currently running
             if (ktorServer != null) {
                 logger.i("A server setting changed. Restarting Ktor server.")
@@ -165,11 +177,27 @@ class FileServerService : Service(), SharedPreferences.OnSharedPreferenceChangeL
         }
     }
 
-    // Called from the server to create a “refresh” event
-    fun notifyFilePushed() {
+    // Called from the server to create a "refresh" event
+    fun notifyFilePushed(fileName: String = "") {
         CoroutineScope(Dispatchers.Default).launch {
             _pullRefresh.emit(Unit)
         }
+        if (fileName.isNotEmpty()) {
+            showUploadNotification(fileName)
+        }
+    }
+
+    private fun showUploadNotification(fileName: String) {
+        val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val id = uploadNotificationId++
+        val notification = NotificationCompat.Builder(this, UPLOAD_NOTIFICATION_CHANNEL_ID)
+            .setContentTitle("File received")
+            .setContentText(fileName)
+            .setSmallIcon(R.drawable.ic_stat_name)
+            .setAutoCancel(true)
+            .setTimeoutAfter(5000)
+            .build()
+        notificationManager.notify(id, notification)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -205,8 +233,9 @@ class FileServerService : Service(), SharedPreferences.OnSharedPreferenceChangeL
             logger.e("IP address missing in permission response intent.")
             return
         }
-        val deferred = pendingNotificationRequests.remove(ipAddress)
-        if (deferred != null) {
+        val pair = pendingNotificationRequests.remove(ipAddress)
+        if (pair != null) {
+            val deferred = pair.second
             if (!deferred.isCompleted) {
                 logger.i("Completing permission for $ipAddress with result: $approved via notification.")
                 deferred.complete(approved)
@@ -253,23 +282,27 @@ class FileServerService : Service(), SharedPreferences.OnSharedPreferenceChangeL
                 }
 
                 val serviceProvider = { this@FileServerService }
-                ktorServer =
-                    embeddedServer(CIO, port = Constants.SERVER_PORT, host = "0.0.0.0", module = {
-                        ktorServer(
-                            applicationContext, serviceProvider, currentSharedFolderUri!!
-                        )
-                    }).apply {
-                        start(wait = false)
-                    }
+                val portToUse = getServerPort()
+                
+                ktorServer = embeddedServer(CIO, port = portToUse, host = "0.0.0.0") {
+                    this@embeddedServer.ktorServer(
+                        applicationContext, serviceProvider, currentSharedFolderUri!!
+                    )
+                }.apply {
+                    start(wait = false)
+                }
 
-                _serverState.value = ServerState.Running(networkState, Constants.SERVER_PORT)
-                logger.i("Ktor Server started on $ipAddress:${Constants.SERVER_PORT}")
+                _serverState.value = ServerState.Running(networkState, portToUse)
+                isServerRunning = true
+                logger.i("Ktor Server started on $ipAddress:$portToUse")
                 updateNotification()
+                registerMdnsService(portToUse)
             } catch (e: Exception) {
                 val cause = e.cause;
                 if (cause is java.net.BindException){
-                    logger.e("Port ${Constants.SERVER_PORT} is already in use. ")
-                    _serverState.value = ServerState.Error("Port ${Constants.SERVER_PORT} is already in use.")
+                    val portToUse = getServerPort()
+                    logger.e("Port $portToUse is already in use. ")
+                    _serverState.value = ServerState.Error("Port $portToUse is already in use.")
                 };
                 else{
                 logger.e(e)
@@ -292,6 +325,8 @@ class FileServerService : Service(), SharedPreferences.OnSharedPreferenceChangeL
             } finally {
                 ktorServer = null
                 _serverState.value = state
+                isServerRunning = false
+                unregisterMdnsService()
                 logger.i("Ktor Server stopped.")
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 if (state != ServerState.UserStopped) updateNotification() // if user stopped, the notification can be removed
@@ -300,20 +335,20 @@ class FileServerService : Service(), SharedPreferences.OnSharedPreferenceChangeL
         }
     }
 
-    suspend fun requestIpApprovalFromClient(ipAddress: String): Boolean {
+    suspend fun requestIpApprovalFromClient(ipAddress: String, userAgent: String?): Boolean {
         logger.d("Requesting IP approval from $ipAddress")
         val now = System.currentTimeMillis()
-        approvedIps.entries.removeIf { (_, expiryTime) -> expiryTime <= now }
+        approvedIps.entries.removeIf { (_, v) -> v.first <= now }
         if (approvedIps.contains(ipAddress)) return true
 
         val deferred = CompletableDeferred<Boolean>()
         if (isActivityInForeground) {
             logger.d("Activity is in foreground. Emitting request to UI.")
-            _ipPermissionRequests.emit(IpPermissionRequest(ipAddress, deferred))
+            _ipPermissionRequests.emit(IpPermissionRequest(ipAddress, userAgent, deferred))
         } else {
             logger.d("Activity is in background. Showing notification for IP permission.")
-            pendingNotificationRequests[ipAddress] = deferred
-            showIpPermissionNotification(ipAddress)
+            pendingNotificationRequests[ipAddress] = Pair(userAgent, deferred)
+            showIpPermissionNotification(ipAddress, userAgent)
         }
 
         val approved = try {
@@ -325,9 +360,67 @@ class FileServerService : Service(), SharedPreferences.OnSharedPreferenceChangeL
         }
 
         if (approved) {
-            approvedIps[ipAddress] = now + Constants.IP_PERMISSION_VALIDITY_MS
+            // Store the friendly device label parsed from User-Agent
+            val label = parseUserAgentLabel(userAgent)
+            approvedIps[ipAddress] = Pair(now + Constants.IP_PERMISSION_VALIDITY_MS, label)
         }
         return approved
+    }
+
+    /** Returns a list of active trusted devices as Pair(ipAddress, friendlyLabel?) */
+    fun getTrustedDevices(): List<Pair<String, String?>> {
+        val now = System.currentTimeMillis()
+        approvedIps.entries.removeIf { (_, v) -> v.first <= now }
+        return approvedIps.map { (ip, v) -> Pair(ip, v.second) }
+    }
+
+    /** Legacy: used internally */
+    fun getTrustedIps(): List<String> = getTrustedDevices().map { it.first }
+
+    fun revokeTrust(ipAddress: String) {
+        approvedIps.remove(ipAddress)
+        logger.i("Trust revoked for IP: $ipAddress")
+    }
+
+    /**
+     * Parses a raw User-Agent string into a compact friendly label.
+     * e.g. "Chrome on Android 13 (SM-A325F)"
+     */
+    private fun parseUserAgentLabel(userAgent: String?): String? {
+        if (userAgent == null) return null
+        val ua = userAgent
+        val os = when {
+            ua.contains("Android") -> {
+                val v = Regex("Android ([0-9.]+)").find(ua)?.groupValues?.get(1)
+                if (v != null) "Android $v" else "Android"
+            }
+            ua.contains("iPhone") || ua.contains("iPad") -> {
+                val v = Regex("OS ([0-9_]+)").find(ua)?.groupValues?.get(1)?.replace('_', '.')
+                if (v != null) "iOS $v" else "iOS"
+            }
+            ua.contains("Windows NT") -> {
+                when (Regex("Windows NT ([0-9.]+)").find(ua)?.groupValues?.get(1)) {
+                    "10.0" -> "Windows 10/11"; "6.3" -> "Windows 8.1"
+                    "6.2" -> "Windows 8"; "6.1" -> "Windows 7"; else -> "Windows"
+                }
+            }
+            ua.contains("Macintosh") -> "macOS"
+            ua.contains("Linux") -> "Linux"
+            else -> null
+        }
+        val browser = when {
+            ua.contains("Edg/") -> "Edge"
+            ua.contains("OPR/") || ua.contains("Opera") -> "Opera"
+            ua.contains("Chrome/") -> "Chrome"
+            ua.contains("Firefox/") -> "Firefox"
+            ua.contains("Safari/") && !ua.contains("Chrome") -> "Safari"
+            else -> null
+        }
+        val model = if (ua.contains("Android")) {
+            Regex("Android [0-9.]+; ([^;)]+)").find(ua)?.groupValues?.get(1)?.trim()
+        } else null
+        return listOfNotNull(browser, if (os != null) "on $os" else null, if (model != null) "($model)" else null)
+            .joinToString(" ").ifEmpty { null }
     }
 
     fun isIpPermissionRequired(): Boolean =
@@ -341,6 +434,11 @@ class FileServerService : Service(), SharedPreferences.OnSharedPreferenceChangeL
         sharedPreferences.getString(getString(R.string.pref_key_server_password), null)
 
     fun checkPassword(providedPassword: String): Boolean = getServerPassword() == providedPassword
+
+    fun getServerPort(): Int {
+        val portStr = sharedPreferences.getString(getString(R.string.pref_key_server_port), Constants.DEFAULT_SERVER_PORT.toString())
+        return portStr?.toIntOrNull() ?: Constants.DEFAULT_SERVER_PORT
+    }
 
     private fun createNotificationChannel() {
         val serviceChannel = NotificationChannel(
@@ -356,12 +454,19 @@ class FileServerService : Service(), SharedPreferences.OnSharedPreferenceChangeL
         )
         permissionChannel.description =
             "Shows notifications to allow or deny connections from new IP addresses."
+        val uploadChannel = NotificationChannel(
+            UPLOAD_NOTIFICATION_CHANNEL_ID,
+            "Upload Notifications",
+            NotificationManager.IMPORTANCE_DEFAULT
+        )
+        uploadChannel.description = "Shows notifications when files are uploaded to the server."
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(serviceChannel)
         manager.createNotificationChannel(permissionChannel)
+        manager.createNotificationChannel(uploadChannel)
     }
 
-    private fun showIpPermissionNotification(ipAddress: String) {
+    private fun showIpPermissionNotification(ipAddress: String, userAgent: String?) {
         val notificationManager =
             getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val uniqueId = ipAddress.hashCode()
@@ -382,9 +487,10 @@ class FileServerService : Service(), SharedPreferences.OnSharedPreferenceChangeL
         }
         val denyPendingIntent =
             PendingIntent.getService(this, uniqueId * 2 + 1, denyIntent, pendingIntentFlags)
+        val deviceText = if (userAgent != null) "$ipAddress ($userAgent)" else ipAddress
         val notification = NotificationCompat.Builder(this, PERMISSION_NOTIFICATION_CHANNEL_ID)
             .setContentTitle(getString(R.string.permission_request_title))
-            .setContentText(getString(R.string.permission_request_message, ipAddress))
+            .setContentText(getString(R.string.permission_request_message, deviceText))
             .setSmallIcon(R.drawable.ic_stat_name).setContentIntent(contentIntent)
             .setAutoCancel(true).setPriority(NotificationCompat.PRIORITY_HIGH)
             .addAction(0, getString(R.string.allow), allowPendingIntent)
@@ -437,6 +543,43 @@ class FileServerService : Service(), SharedPreferences.OnSharedPreferenceChangeL
     }
 
     override fun onBind(intent: Intent): IBinder = binder
+
+    private fun registerMdnsService(port: Int) {
+        try {
+            val serviceInfo = NsdServiceInfo().apply {
+                serviceName = "Transfer"
+                serviceType = "_http._tcp."
+                setPort(port)
+            }
+            nsdManager = (getSystemService(Context.NSD_SERVICE) as? NsdManager)
+            nsdRegistrationListener = object : NsdManager.RegistrationListener {
+                override fun onRegistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+                    logger.e("mDNS registration failed: $errorCode")
+                }
+                override fun onUnregistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+                    logger.e("mDNS unregistration failed: $errorCode")
+                }
+                override fun onServiceRegistered(serviceInfo: NsdServiceInfo) {
+                    logger.i("mDNS service registered: ${serviceInfo.serviceName}")
+                }
+                override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) {
+                    logger.i("mDNS service unregistered")
+                }
+            }
+            nsdManager?.registerService(serviceInfo, NsdManager.PROTOCOL_DNS_SD, nsdRegistrationListener)
+        } catch (e: Exception) {
+            logger.e(e, "Failed to register mDNS service")
+        }
+    }
+
+    private fun unregisterMdnsService() {
+        try {
+            nsdRegistrationListener?.let { nsdManager?.unregisterService(it) }
+        } catch (e: Exception) {
+            logger.e(e, "Failed to unregister mDNS service")
+        }
+        nsdRegistrationListener = null
+    }
 
     override fun onDestroy() {
         logger.d("FileServerService onDestroy")

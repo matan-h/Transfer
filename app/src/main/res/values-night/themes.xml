@@ -1,8 +1,8 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
     <style name="Theme.TransferApp" parent="Theme.MaterialComponents.DayNight.NoActionBar">
         <!-- Background -->
-        <item name="android:colorBackground">@color/app_background_color</item>
-        <item name="colorSurface">@color/card_background_color</item>
+        <item name="android:colorBackground">@color/app_background_color_dark</item>
+        <item name="colorSurface">@color/card_background_color_dark</item>
 
         <!-- On Colors -->
         <item name="colorOnPrimary">@color/white</item>

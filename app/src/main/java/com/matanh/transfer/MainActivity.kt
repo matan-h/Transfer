@@ -15,6 +15,7 @@ import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.AutoCompleteTextView
 import android.widget.Button
+import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.TextView
@@ -70,7 +71,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnStartServer: Button
     private lateinit var btnStopServer: ImageButton
     private lateinit var shareHandler: ShareHandler
-
+    
+    private lateinit var tvStorageTotal: TextView
+    private lateinit var tvStorageFree: TextView
+    private lateinit var progressBarStorage: com.google.android.material.progressindicator.LinearProgressIndicator
+    
+    private var statusPulseAnimator: android.animation.ObjectAnimator? = null
+    
     private var fileServerService: FileServerService? = null
     private var isServiceBound = false
     private var currentSelectedFolderUri: Uri? = null
@@ -142,6 +149,7 @@ class MainActivity : AppCompatActivity() {
         initViews()
         setupClickListeners()
         setupFileListAndObservers()
+        observeStorageInfo()
 
         // Observe the shared folder URI from the ViewModel
         viewModel.selectedFolderUri.observe(this) { uri ->
@@ -188,6 +196,12 @@ class MainActivity : AppCompatActivity() {
         viewStatusIndicator = findViewById(R.id.viewStatusIndicator)
         tvNoFilesMessage = findViewById(R.id.tvNoFilesMessage)
         btnStartServer = findViewById(R.id.btnStartServer)
+        btnStopServer = findViewById(R.id.btnStopServer)
+        
+        tvStorageTotal = findViewById(R.id.tvStorageTotal)
+        tvStorageFree = findViewById(R.id.tvStorageFree)
+        progressBarStorage = findViewById(R.id.progressBarStorage)
+        
         ipsAdapter = IpEntryAdapter(this)
 
         actvIps.setAdapter(ipsAdapter)
@@ -292,6 +306,30 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun observeStorageInfo() {
+        viewModel.storageInfo.observe(this) { info ->
+            tvStorageTotal.text = getString(R.string.total_storage, FileUtils.formatFileSize(info.totalBytes))
+            tvStorageFree.text = getString(R.string.free_storage, FileUtils.formatFileSize(info.availableBytes))
+            progressBarStorage.setProgress(info.usagePercentage, true)
+        }
+    }
+
+    private fun startStatusPulse() {
+        if (statusPulseAnimator != null) return
+        statusPulseAnimator = android.animation.ObjectAnimator.ofFloat(viewStatusIndicator, "alpha", 1f, 0.4f).apply {
+            duration = 1000
+            repeatMode = android.animation.ObjectAnimator.REVERSE
+            repeatCount = android.animation.ObjectAnimator.INFINITE
+            start()
+        }
+    }
+
+    private fun stopStatusPulse() {
+        statusPulseAnimator?.cancel()
+        statusPulseAnimator = null
+        viewStatusIndicator.alpha = 1f
+    }
+
     private fun toggleSelection(position: Int) {
         fileAdapter.toggleSelection(position)
         val count = fileAdapter.getSelectedItemCount()
@@ -312,8 +350,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         override fun onPrepareActionMode(mode: ActionMode?, menu: Menu?): Boolean {
-            // You can dynamically show/hide menu items here based on selection
+            val count = fileAdapter.getSelectedItemCount()
             menu?.findItem(R.id.action_select_all)?.isVisible = fileAdapter.itemCount > 0
+            menu?.findItem(R.id.action_rename_contextual)?.isVisible = count == 1
             return true
         }
 
@@ -326,6 +365,13 @@ class MainActivity : AppCompatActivity() {
                 return false
             }
             return when (item?.itemId) {
+                R.id.action_rename_contextual -> {
+                    if (selectedFiles.size == 1) {
+                        showRenameDialog(selectedFiles.first())
+                    }
+                    true
+                }
+
                 R.id.action_delete_contextual -> {
                     confirmDeleteMultipleFiles(selectedFiles)
                     true
@@ -378,6 +424,7 @@ class MainActivity : AppCompatActivity() {
                                 this@MainActivity,
                                 R.drawable.status_indicator_running
                             )
+                            startStatusPulse()
                             updateIpDropdown(emptyList(), getString(R.string.server_starting))
 
                             btnStartServer.visibility = View.GONE
@@ -390,13 +437,14 @@ class MainActivity : AppCompatActivity() {
                             tvServerStatus.setTextColor(
                                 ContextCompat.getColor(
                                     this@MainActivity,
-                                    R.color.green
+                                    R.color.success_green
                                 )
                             )
                             viewStatusIndicator.background = ContextCompat.getDrawable(
                                 this@MainActivity,
                                 R.drawable.status_indicator_running
                             )
+                            startStatusPulse()
                             val hosts = state.hosts
 
                             val entries = listOfNotNull(
@@ -423,13 +471,14 @@ class MainActivity : AppCompatActivity() {
                             tvServerStatus.setTextColor(
                                 ContextCompat.getColor(
                                     this@MainActivity,
-                                    R.color.red
+                                    R.color.error_red
                                 )
                             )
                             viewStatusIndicator.background = ContextCompat.getDrawable(
                                 this@MainActivity,
                                 R.drawable.status_indicator_stopped
                             )
+                            stopStatusPulse()
                             updateIpDropdown(emptyList(), getString(R.string.waiting_for_network))
                             btnStartServer.visibility = View.VISIBLE
                             btnStopServer.visibility = View.GONE
@@ -442,13 +491,14 @@ class MainActivity : AppCompatActivity() {
                             tvServerStatus.setTextColor(
                                 ContextCompat.getColor(
                                     this@MainActivity,
-                                    R.color.red
+                                    R.color.error_red
                                 )
                             )
                             viewStatusIndicator.background = ContextCompat.getDrawable(
                                 this@MainActivity,
                                 R.drawable.status_indicator_stopped
                             )
+                            stopStatusPulse()
                             updateIpDropdown(
                                 emptyList(),
                                 getString(R.string.server_error_format, "")
@@ -486,11 +536,15 @@ class MainActivity : AppCompatActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 fileServerService!!.ipPermissionRequests.collect { request ->
                     val ip = request.ipAddress
+                    val userAgent = request.userAgent
                     val deferred = request.deferred
                     if (ipPermissionDialogs.containsKey(ip) || deferred.isCompleted) return@collect
+                    
+                    val deviceName = parseUserAgent(userAgent)
+                    val deviceText = if (deviceName != null) "$ip\n$deviceName" else ip
                     val dialog =
                         MaterialAlertDialogBuilder(this@MainActivity).setTitle(getString(R.string.permission_request_title))
-                            .setMessage(getString(R.string.permission_request_message, ip))
+                            .setMessage(getString(R.string.permission_request_message, deviceText))
                             .setPositiveButton(getString(R.string.allow)) { _, _ ->
                                 deferred.complete(
                                     true
@@ -510,6 +564,62 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    /**
+     * Parses a raw User-Agent string into a human-readable device name.
+     * e.g. "Mozilla/5.0 (Linux; Android 13; SM-A325F)" → "Chrome on Android (SM-A325F)"
+     */
+    private fun parseUserAgent(userAgent: String?): String? {
+        if (userAgent == null) return null
+        val ua = userAgent
+
+        // Detect OS/Platform
+        val os = when {
+            ua.contains("Android") -> {
+                val version = Regex("Android ([0-9.]+)").find(ua)?.groupValues?.get(1)
+                if (version != null) "Android $version" else "Android"
+            }
+            ua.contains("iPhone") || ua.contains("iPad") -> {
+                val version = Regex("OS ([0-9_]+)").find(ua)?.groupValues?.get(1)?.replace('_', '.')
+                if (version != null) "iOS $version" else "iOS"
+            }
+            ua.contains("Windows NT") -> {
+                val version = Regex("Windows NT ([0-9.]+)").find(ua)?.groupValues?.get(1)
+                when (version) {
+                    "10.0" -> "Windows 10/11"
+                    "6.3" -> "Windows 8.1"
+                    "6.2" -> "Windows 8"
+                    "6.1" -> "Windows 7"
+                    else -> "Windows"
+                }
+            }
+            ua.contains("Macintosh") -> "macOS"
+            ua.contains("Linux") -> "Linux"
+            else -> null
+        }
+
+        // Detect browser
+        val browser = when {
+            ua.contains("Edg/") -> "Edge"
+            ua.contains("OPR/") || ua.contains("Opera") -> "Opera"
+            ua.contains("Chrome/") -> "Chrome"
+            ua.contains("Firefox/") -> "Firefox"
+            ua.contains("Safari/") && !ua.contains("Chrome") -> "Safari"
+            else -> null
+        }
+
+        // Try to extract device model for Android (e.g. SM-A325F)
+        val deviceModel = if (ua.contains("Android")) {
+            Regex("Android [0-9.]+; ([^)]+)\\)").find(ua)?.groupValues?.get(1)?.trim()
+                ?.split(" ")?.firstOrNull()?.takeIf { it.length > 2 }
+        } else null
+
+        return listOfNotNull(
+            browser,
+            if (os != null) "on $os" else null,
+            if (deviceModel != null) "($deviceModel)" else null
+        ).joinToString(" ").ifEmpty { null }
     }
 
     private fun observePullRefresh() {
@@ -617,6 +727,27 @@ class MainActivity : AppCompatActivity() {
             }.show()
     }
 
+    private fun showRenameDialog(fileItem: FileItem) {
+        val input = EditText(this).apply {
+            setText(fileItem.name)
+            setSelection(fileItem.name.length)
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(getString(R.string.rename_dialog_title))
+            .setView(input)
+            .setPositiveButton(getString(R.string.action_rename_contextual)) { _, _ ->
+                val newName = input.text.toString()
+                if (newName.isNotBlank() && newName != fileItem.name) {
+                    viewModel.renameFile(fileItem, newName)
+                }
+                actionMode?.finish()
+            }
+            .setNegativeButton(getString(R.string.cancel)) { dialog, _ ->
+                dialog.cancel()
+            }
+            .show()
+    }
+
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         menuInflater.inflate(R.menu.main_menu, menu)
         return true
@@ -641,6 +772,11 @@ class MainActivity : AppCompatActivity() {
                 true
             }
 
+            R.id.action_trusted_devices -> {
+                showTrustedDevicesDialog()
+                true
+            }
+
             R.id.action_about -> {
                 startActivity(Intent(this, AboutActivity::class.java))
                 true
@@ -653,6 +789,29 @@ class MainActivity : AppCompatActivity() {
 
             else -> super.onOptionsItemSelected(item)
         }
+    }
+
+    private fun showTrustedDevicesDialog() {
+        val devices = fileServerService?.getTrustedDevices() ?: emptyList()
+        if (devices.isEmpty()) {
+            Toast.makeText(this, R.string.no_trusted_devices, Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        // Build display labels: "IP\nDevice Name" or just "IP" if no label
+        val displayLabels = devices.map { (ip, label) ->
+            if (label != null) "$ip\n$label" else ip
+        }.toTypedArray()
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.trusted_devices)
+            .setItems(displayLabels) { _, which ->
+                val ip = devices[which].first
+                fileServerService?.revokeTrust(ip)
+                Toast.makeText(this, "${getString(R.string.revoke_trust)}: $ip", Toast.LENGTH_SHORT).show()
+            }
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
     }
 
     override fun onResume() {

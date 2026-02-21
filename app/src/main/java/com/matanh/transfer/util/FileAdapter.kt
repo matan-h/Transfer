@@ -22,30 +22,34 @@ class FileAdapter(
         val tvName: TextView = view.findViewById(R.id.tvFileName)
         val tvSize: TextView = view.findViewById(R.id.tvFileSize)
         val ivSelectionCheck: ImageView = view.findViewById(R.id.ivSelectionCheck)
-        val itemLayout: ConstraintLayout =
-            view as ConstraintLayout // Assuming root is ConstraintLayout
+        val cardView: com.google.android.material.card.MaterialCardView = view as com.google.android.material.card.MaterialCardView
 
         fun bind(file: FileItem, position: Int, isSelected: Boolean) {
             tvName.text = file.name
             tvSize.text = FileUtils.formatFileSize(file.size)
 
-
             if (isSelected) {
-                itemLayout.setBackgroundColor(
+                cardView.setCardBackgroundColor(
                     ContextCompat.getColor(
                         itemView.context,
-                        R.color.file_item_selected_background
-                    )
+                        R.color.primary_600
+                    ).let { color -> 
+                        // Add some transparency for the selected card background
+                        androidx.core.graphics.ColorUtils.setAlphaComponent(color, 25)
+                    }
                 )
+                cardView.strokeColor = ContextCompat.getColor(itemView.context, R.color.primary_600)
+                cardView.strokeWidth = 4 
                 ivSelectionCheck.visibility = View.VISIBLE
             } else {
-                itemLayout.setBackgroundColor(
+                cardView.setCardBackgroundColor(
                     ContextCompat.getColor(
                         itemView.context,
-                        R.color.default_file_item_background
+                        R.color.card_background_color
                     )
                 )
-
+                cardView.strokeColor = ContextCompat.getColor(itemView.context, R.color.divider_color)
+                cardView.strokeWidth = 2
                 ivSelectionCheck.visibility = View.GONE
             }
 

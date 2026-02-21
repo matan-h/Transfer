@@ -1,7 +1,7 @@
 package com.matanh.transfer.util
 
 object Constants {
-    const val SERVER_PORT = 8000
+    const val DEFAULT_SERVER_PORT = 8000
     const val NOTIFICATION_CHANNEL_ID = "TransferServiceChannel"
     const val NOTIFICATION_ID = 1
     const val ACTION_START_SERVICE = "ACTION_START_SERVICE"

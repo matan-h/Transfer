@@ -20,6 +20,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+data class StorageInfo(
+    val totalBytes: Long,
+    val availableBytes: Long,
+    val usedBytes: Long,
+    val usagePercentage: Int
+)
+
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _files = MutableLiveData<List<FileItem>>()
@@ -27,6 +34,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _selectedFolderUri = MutableLiveData<Uri?>()
     val selectedFolderUri: LiveData<Uri?> = _selectedFolderUri
+
+    private val _storageInfo = MutableLiveData<StorageInfo>()
+    val storageInfo: LiveData<StorageInfo> = _storageInfo
 
     init {
         // Load the initial URI when the ViewModel is created
@@ -42,6 +52,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val folderUriString = prefs.getString(Constants.EXTRA_FOLDER_URI, null)
         val currentUri = folderUriString?.toUri()
 
+        // Update storage info whenever we check the URI
+        updateStorageInfo()
+
         // Only update if the value is different to avoid unnecessary reloads
         if (_selectedFolderUri.value != currentUri) {
             _selectedFolderUri.value = currentUri
@@ -49,6 +62,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } else if (currentUri != null && _files.value.isNullOrEmpty()) {
             // If URI is the same but file list is empty, try loading again
             loadFiles(currentUri)
+        }
+    }
+
+    private fun updateStorageInfo() {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val path = getApplication<Application>().getExternalFilesDir(null) ?: getApplication<Application>().filesDir
+                val stat = android.os.StatFs(path.path)
+                val blockSize = stat.blockSizeLong
+                val totalBlocks = stat.blockCountLong
+                val availableBlocks = stat.availableBlocksLong
+
+                val totalBytes = totalBlocks * blockSize
+                val availableBytes = availableBlocks * blockSize
+                val usedBytes = totalBytes - availableBytes
+                val usagePercentage = if (totalBytes > 0) ((usedBytes * 100) / totalBytes).toInt() else 0
+
+                _storageInfo.postValue(StorageInfo(totalBytes, availableBytes, usedBytes, usagePercentage))
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
         }
     }
 
@@ -125,6 +159,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     Toast.LENGTH_SHORT
                 ).show()
                 loadFiles(folderUri) // Refresh file list
+            }
+        }
+    }
+
+    /**
+     * Handles renaming a selected file.
+     */
+    fun renameFile(fileItem: FileItem, newName: String) {
+        val folderUri = _selectedFolderUri.value ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val docFile = DocumentFile.fromSingleUri(getApplication(), fileItem.uri)
+            if (docFile != null && docFile.renameTo(newName)) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(
+                        getApplication(),
+                        "File renamed to $newName",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    loadFiles(folderUri) // Refresh file list
+                }
+            } else {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(
+                        getApplication(),
+                        getApplication<Application>().getString(R.string.rename_error),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
             }
         }
     }

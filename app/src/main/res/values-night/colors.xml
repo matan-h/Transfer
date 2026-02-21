@@ -8,8 +8,8 @@
     <color name="text_color_secondary_dark">#BDBDBD</color>
     <color name="icon_tint_color_dark">#FFFFFF</color>
 
-    <color name="green">#66BB6A</color>
-    <color name="red">#EF5350</color>
+    <color name="success_green">#66BB6A</color>
+    <color name="error_red">#EF5350</color>
 
     <color name="file_item_selected_background">#4A4A4A</color>
 
@@ -20,5 +20,6 @@
     <color name="button_background">#1E3A5F</color>
     <color name="button_text">#90CAF9</color>
     <color name="divider_color">#424242</color>
+    <color name="toolbar_icon_tint_light">#FFFFFF</color>
 
 </resources>

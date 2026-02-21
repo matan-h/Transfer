@@ -4,13 +4,14 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:fitsSystemWindows="true"
+    app:statusBarBackground="@drawable/gradient_header"
     tools:context=".MainActivity">
 
 <com.google.android.material.appbar.AppBarLayout
 android:id="@+id/appBarLayout"
 android:layout_width="match_parent"
 android:layout_height="wrap_content"
+android:fitsSystemWindows="true"
 android:theme="@style/ThemeOverlay.AppCompat.Dark.ActionBar">
     <androidx.appcompat.widget.Toolbar
     android:id="@+id/toolbar"
@@ -20,144 +21,246 @@ android:theme="@style/ThemeOverlay.AppCompat.Dark.ActionBar">
     app:titleTextColor="@color/white"/>
 </com.google.android.material.appbar.AppBarLayout>
 
-<androidx.constraintlayout.widget.ConstraintLayout
-android:layout_width="match_parent"
-android:layout_height="match_parent"
-app:layout_behavior="@string/appbar_scrolling_view_behavior">
-
-<com.google.android.material.card.MaterialCardView
-    android:id="@+id/cardServerControls"
-    android:layout_width="0dp"
-    android:layout_height="wrap_content"
-    android:layout_margin="16dp"
-    app:cardElevation="4dp"
-    app:cardCornerRadius="8dp"
-    app:cardBackgroundColor="?attr/colorSurface"
-app:layout_constraintTop_toTopOf="parent"
-app:layout_constraintStart_toStartOf="parent"
-app:layout_constraintEnd_toEndOf="parent">
-
-<LinearLayout
-    android:layout_width="match_parent"
-    android:layout_height="wrap_content"
-    android:orientation="vertical"
-    android:padding="16dp">
-
-    <LinearLayout
+    <androidx.core.widget.NestedScrollView
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:gravity="center_vertical">
+        android:layout_height="match_parent"
+        android:fillViewport="true"
+        app:layout_behavior="@string/appbar_scrolling_view_behavior">
 
-        <View
-            android:id="@+id/viewStatusIndicator"
-            android:layout_width="12dp"
-            android:layout_height="12dp"
-            android:background="@drawable/status_indicator_stopped" />
-
-        <TextView
-            android:id="@+id/tvServerStatus"
-            android:layout_width="wrap_content"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:text="@string/server_status_placeholder"
-            android:textSize="16sp"
-            android:textStyle="bold"
-            android:textColor="?android:attr/textColorPrimary"/>
-    </LinearLayout>
+            android:orientation="vertical"
+            android:padding="16dp">
 
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:gravity="center_vertical"
-        android:layout_marginTop="12dp">
-
-        <com.google.android.material.textfield.TextInputLayout
-            android:id="@+id/tilIps"
-            style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox.ExposedDropdownMenu"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1">
-
-            <AutoCompleteTextView
-                android:id="@+id/actvIps"
+            <!-- Server Status & Control Card -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardServerControls"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:hint="@string/ip_address"
-                android:inputType="none"/>
-        </com.google.android.material.textfield.TextInputLayout>
+                android:layout_marginBottom="16dp"
+                app:cardElevation="6dp"
+                app:cardCornerRadius="24dp"
+                app:strokeWidth="1dp"
+                app:strokeColor="@color/glass_border"
+                app:cardBackgroundColor="@color/card_background_color">
 
-        <ImageButton
-            android:id="@+id/btnCopyIp"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:src="@drawable/ic_copy"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="@string/copy_ip_description"
-            app:tint="@color/colorPrimary"/>
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="20dp">
 
-        <ImageButton
-            android:id="@+id/btnStopServer"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:src="@drawable/ic_stop_black"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="@string/stop_server"
-            app:tint="@color/red"
-            android:visibility="gone"
-            tools:visibility="visible"/>
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/server_dashboard"
+                        android:textSize="20sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/primary_700"
+                        android:layout_marginBottom="16dp"/>
 
-        <Button
-            android:id="@+id/btnStartServer"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/start_server"
-            android:layout_marginTop="12dp"
-            android:layout_gravity="center_horizontal"
-            android:visibility="gone"
-            tools:visibility="visible"/>
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:gravity="center_vertical">
 
+                        <View
+                            android:id="@+id/viewStatusIndicator"
+                            android:layout_width="14dp"
+                            android:layout_height="14dp"
+                            android:background="@drawable/status_indicator_stopped" />
 
-    </LinearLayout>
+                        <TextView
+                            android:id="@+id/tvServerStatus"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="10dp"
+                            android:text="@string/server_status_placeholder"
+                            android:textSize="18sp"
+                            android:textStyle="bold"
+                            android:textColor="?android:attr/textColorPrimary"/>
+                    </LinearLayout>
 
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:gravity="center_vertical"
+                        android:layout_marginTop="20dp">
 
-</LinearLayout>
+                        <com.google.android.material.textfield.TextInputLayout
+                            android:id="@+id/tilIps"
+                            style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox.ExposedDropdownMenu"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            app:boxCornerRadiusTopStart="12dp"
+                            app:boxCornerRadiusTopEnd="12dp"
+                            app:boxCornerRadiusBottomStart="12dp"
+                            app:boxCornerRadiusBottomEnd="12dp">
 
-</com.google.android.material.card.MaterialCardView>
+                            <AutoCompleteTextView
+                                android:id="@+id/actvIps"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:hint="@string/ip_address"
+                                android:textColor="?android:attr/textColorPrimary"
+                                android:inputType="none"
+                                android:padding="12dp"/>
+                        </com.google.android.material.textfield.TextInputLayout>
 
+                        <ImageButton
+                            android:id="@+id/btnCopyIp"
+                            android:layout_width="48dp"
+                            android:layout_height="48dp"
+                            android:layout_marginStart="8dp"
+                            android:src="@drawable/ic_copy"
+                            android:background="?attr/selectableItemBackgroundBorderless"
+                            app:tint="@color/primary_600"/>
 
-<androidx.recyclerview.widget.RecyclerView
-android:id="@+id/rvFiles"
-android:layout_width="0dp"
-android:layout_height="0dp"
-android:layout_marginTop="8dp"
-app:layout_constraintTop_toBottomOf="@id/cardServerControls"
-app:layout_constraintBottom_toBottomOf="parent"
-app:layout_constraintStart_toStartOf="parent"
-app:layout_constraintEnd_toEndOf="parent"
-android:clipToPadding="false"
-android:paddingBottom="80dp"
-tools:listitem="@layout/item_file"
-android:background="?android:attr/colorBackground"
-    android:contentDescription="@string/file_list_description" />
+                        <ImageButton
+                            android:id="@+id/btnStopServer"
+                            android:layout_width="48dp"
+                            android:layout_height="48dp"
+                            android:layout_marginStart="8dp"
+                            android:src="@drawable/ic_stop_black"
+                            android:background="?attr/selectableItemBackgroundBorderless"
+                            app:tint="@color/error_red"
+                            android:visibility="gone"
+                            tools:visibility="visible"/>
+                    </LinearLayout>
 
-    <TextView
-        android:id="@+id/tvNoFilesMessage"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="@string/no_files_in_shared_folder"
-        android:textSize="18sp"
-        android:textColor="?android:attr/textColorSecondary"
-        app:layout_constraintTop_toBottomOf="@id/cardServerControls"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintVertical_bias="0.3"
-        android:visibility="gone"
-        tools:visibility="visible"
-        />
-</androidx.constraintlayout.widget.ConstraintLayout>
+                    <Button
+                        android:id="@+id/btnStartServer"
+                        android:layout_width="match_parent"
+                        android:layout_height="56dp"
+                        android:text="@string/start_server"
+                        android:layout_marginTop="20dp"
+                        android:textAllCaps="false"
+                        android:textSize="16sp"
+                        app:cornerRadius="12dp"
+                        android:visibility="gone"
+                        tools:visibility="visible"/>
+
+                </LinearLayout>
+
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- Storage Insights Card -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardStorage"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="24dp"
+                app:cardElevation="4dp"
+                app:cardCornerRadius="24dp"
+                app:strokeWidth="1dp"
+                app:strokeColor="@color/glass_border"
+                app:cardBackgroundColor="@color/card_background_color">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="20dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/storage_usage_title"
+                        android:textSize="18sp"
+                        android:textStyle="bold"
+                        android:textColor="?android:attr/textColorPrimary"/>
+
+                    <com.google.android.material.progressindicator.LinearProgressIndicator
+                        android:id="@+id/progressBarStorage"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="16dp"
+                        android:layout_marginBottom="12dp"
+                        app:trackThickness="10dp"
+                        app:trackCornerRadius="5dp"
+                        app:trackColor="@color/divider_color"
+                        app:indicatorColor="@color/primary_600"
+                        android:progress="45"/>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/tvStorageTitle"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Internal Storage"
+                            android:textSize="14sp"
+                            android:textColor="?android:attr/textColorSecondary"/>
+
+                        <TextView
+                            android:id="@+id/tvStorageTotal"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:gravity="end"
+                            android:text="Total: 128 GB"
+                            android:textSize="14sp"
+                            android:textColor="?android:attr/textColorSecondary"/>
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/tvStorageFree"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="Free: 42 GB"
+                        android:textSize="13sp"
+                        android:textColor="@color/success_green"
+                        android:textStyle="bold"/>
+
+                </LinearLayout>
+
+            </com.google.android.material.card.MaterialCardView>
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Shared Files"
+                android:textSize="18sp"
+                android:textStyle="bold"
+                android:textColor="?android:attr/textColorPrimary"
+                android:layout_marginBottom="12dp"
+                android:layout_marginStart="4dp"/>
+
+            <FrameLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="200dp">
+
+                <androidx.recyclerview.widget.RecyclerView
+                    android:id="@+id/rvFiles"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:clipToPadding="false"
+                    android:paddingBottom="100dp"
+                    tools:listitem="@layout/item_file" />
+
+                <TextView
+                    android:id="@+id/tvNoFilesMessage"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center"
+                    android:text="@string/no_files_in_shared_folder"
+                    android:textSize="16sp"
+                    android:textColor="?android:attr/textColorSecondary"
+                    android:visibility="gone"
+                    tools:visibility="visible" />
+            </FrameLayout>
+
+        </LinearLayout>
+    </androidx.core.widget.NestedScrollView>
 
 <com.google.android.material.floatingactionbutton.FloatingActionButton
 android:id="@+id/fabUpload"

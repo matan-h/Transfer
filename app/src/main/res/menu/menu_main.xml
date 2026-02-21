@@ -3,6 +3,11 @@
     xmlns:tools="http://schemas.android.com/tools"
     tools:context="com.matanh.transfer.MainActivity">
     <item
+        android:id="@+id/action_trusted_devices"
+        android:title="@string/action_trusted_devices"
+        android:orderInCategory="90"
+        app:showAsAction="never" />
+    <item
         android:id="@+id/action_settings"
         android:orderInCategory="100"
         android:title="@string/action_settings"

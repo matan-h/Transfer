@@ -1,6 +1,11 @@
 <resources>
 
     <style name="Theme.TransferApp" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <!-- Primary and Secondary Colors -->
+        <item name="colorPrimary">@color/primary_600</item>
+        <item name="colorPrimaryVariant">@color/primary_700</item>
+        <item name="colorSecondary">@color/accent_amber</item>
+
         <!-- Background -->
         <item name="android:colorBackground">@color/app_background_color</item>
         <item name="colorSurface">@color/card_background_color</item>
@@ -19,7 +24,8 @@
         <item name="iconTint">@color/icon_tint_color_light</item>
 
         <!-- Status Bar and Window Appearance -->
-        <item name="android:statusBarColor">?attr/colorPrimaryVariant</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">false</item>
 
         <!-- Action Mode and Toolbar Styling -->
